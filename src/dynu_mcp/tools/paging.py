@@ -41,6 +41,8 @@ async def guard(op: dict, kw: dict, client: Any) -> str | None:
 
 def shape(op: dict, kw: dict, data: Any) -> str | None:
     """Vendor paging hook for generated.register(shape=...): None keeps the default rendering."""
+    if op["name"] in generated.SECRET_TOOLS:
+        return None  # rendered whole by the default path
     local = {p["py"] for p in op["params"] if p.get("local")}
     note = ""
     skip = 0

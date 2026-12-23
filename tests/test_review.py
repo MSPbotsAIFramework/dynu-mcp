@@ -182,3 +182,19 @@ async def test_restricted_read_lists_page_locally():
 
 def test_dkim_generate_annotated_as_overwrite():
     assert G._ann(BY["dynu_email_auto_generate_dkimget"]).destructiveHint is True if hasattr(G._ann(BY["dynu_email_auto_generate_dkimget"]), "destructiveHint") else G._ann(BY["dynu_email_auto_generate_dkimget"])["destructiveHint"] is True
+
+
+@pytest.mark.asyncio
+async def test_secret_tool_long_string_whole_other_tool_cut():
+    tok = "T" * 2500  # fake data
+    sec = BY["dynu_compute_instance_vncget_id"]
+    with respx.mock() as m:
+        m.route().mock(return_value=httpx.Response(200, json={"url": tok}))
+        out = _text(await APP.call_tool(sec["name"], _args(sec)))
+    assert json.loads(out)["url"] == tok
+    op = BY[LIST]
+    assert op["name"] not in GO.SECRET_TOOLS
+    with respx.mock() as m:
+        m.route().mock(return_value=httpx.Response(200, json={"name": "N" * 2500}))
+        out = _text(await APP.call_tool(op["name"], _args(op)))
+    assert len(json.loads(out)["name"]) == G.MAX_STR + 1
