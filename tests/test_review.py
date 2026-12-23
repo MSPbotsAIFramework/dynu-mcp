@@ -41,6 +41,7 @@ def test_nested_slim_and_pairs():
 
 def test_classes_and_notes():
     assert BY["dynu_compute_instance_vncget_id"]["cls"] == "restricted_read"
+    assert "dynu_compute_instance_vncget_id" in GO.SECRET_TOOLS
     assert GO.UNTESTED is True
     for o in BY.values():
         assert o["summary"]
@@ -133,3 +134,51 @@ async def test_write_timeout_unclear():
     finally:
         httpx.AsyncClient.send = orig
     assert out["retryable"] is False and "may have already been made" in out["message"]
+
+
+@pytest.mark.asyncio
+async def test_secret_tool_returns_plain_text_and_says_so():
+    op = BY["dynu_compute_instance_vncget_id"]
+    tool = await APP.get_tool(op["name"]) if hasattr(APP, "get_tool") else None
+    body = {"host": "vnc.example", "port": 5900, "password": "s3cret-vnc"}
+    with respx.mock() as m:
+        m.route().mock(return_value=httpx.Response(200, json=body))
+        out = _text(await APP.call_tool(op["name"], _args(op)))
+    assert "s3cret-vnc" in out
+    assert tool is None or tool.description.startswith("Returns a password / secret in plain text.")
+    assert G._summary(op).startswith("Returns a password / secret in plain text.")
+
+
+@pytest.mark.asyncio
+async def test_secret_stays_out_of_every_other_tool():
+    other = BY["dynu_compute_instance_task_get_id"]
+    with respx.mock() as m:
+        m.route().mock(return_value=httpx.Response(200, json=[{"id": 1, "password": "s3cret-vnc", "vncPassword": "s3cret-vnc"}]))
+        out = _text(await APP.call_tool(other["name"], _args(other)))
+    assert "s3cret-vnc" not in out
+    for o in GO.OPS:
+        if o["name"] not in GO.SECRET_TOOLS:
+            assert not G._summary(o).startswith("Returns a password")
+
+
+@pytest.mark.asyncio
+async def test_secret_not_in_error_message():
+    op = BY["dynu_compute_instance_vncget_id"]
+    with respx.mock() as m:
+        m.route().mock(return_value=httpx.Response(404, json={"exception": {"message": "no instance"}}))
+        out = _text(await APP.call_tool(op["name"], _args(op)))
+    assert "error" in out and "password" not in out.lower()
+
+
+@pytest.mark.asyncio
+async def test_restricted_read_lists_page_locally():
+    op = BY["dynu_email_blacklist_get"]
+    assert op["cls"] == "restricted_read" and {"limit", "offset"} <= {p["py"] for p in op["params"]}
+    with respx.mock() as m:
+        m.route().mock(return_value=httpx.Response(200, json={"blacklist": [{"id": i} for i in range(120)]}))
+        out = _text(await APP.call_tool(op["name"], {**_args(op), "limit": 50, "offset": 50}))
+    assert '"id":50' in out and '"id":99' in out and '"id":49' not in out
+
+
+def test_dkim_generate_annotated_as_overwrite():
+    assert G._ann(BY["dynu_email_auto_generate_dkimget"]).destructiveHint is True if hasattr(G._ann(BY["dynu_email_auto_generate_dkimget"]), "destructiveHint") else G._ann(BY["dynu_email_auto_generate_dkimget"])["destructiveHint"] is True

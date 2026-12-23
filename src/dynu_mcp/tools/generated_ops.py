@@ -1796,13 +1796,13 @@ def _local(py, desc):
 for _op in OPS:
     if _op["name"] in _DEMOTE:
         _op["cls"] = "restricted_read"
-    if _op["cls"] == "read":
+    if _op["cls"] in ("read", "restricted_read") and _op["name"] != "dynu_compute_instance_vncget_id":
         if not any(_op["path"].endswith(x) for x in _NOT_LISTS):
             # no upstream paging: the full list is fetched and sliced here (never sent upstream)
             _op["params"] = _op["params"] + [
                 _local("limit", f"Items to return from a list (1-{MAX_LIMIT}, default {MAX_LIMIT})"),
                 _local("offset", "Items of a list to skip; a truncated reply names the offset for the next page")]
-    else:
+    if _op["cls"] != "read":
         what = _op["summary"].rstrip(".") + "."
         if _op["cls"] != "restricted_read":
             what += " Changes data in the Dynu account."
@@ -1811,3 +1811,35 @@ for _op in OPS:
             elif _op["method"] == "GET":
                 what += " (A GET request, but it changes state.)"
         _op["summary"] = what
+
+
+# --- classes beyond plain reads ---
+# The VNC read answers with the instance's VNC password in plain text; no other tool returns it.
+SECRET_TOOLS = frozenset(("dynu_compute_instance_vncget_id",))
+_CREATES = ("Add ", "Order ", "Create ")
+ADDITIVE = frozenset(o["name"] for o in OPS
+                     if o["cls"] in ("write", "high_risk") and o["summary"].startswith(_CREATES))
+NOT_IDEMPOTENT = ADDITIVE | frozenset(o["name"] for o in OPS if o["name"].endswith(("restart_get_id", "restore_get_id")))
+OVERWRITES = frozenset(("dynu_email_auto_generate_dkimget",)) | frozenset(
+    o["name"] for o in OPS
+    if o["cls"] in ("write", "high_risk") and o["summary"].startswith(("Update ", "Change ", "Make ", "Mount ", "Unmount ", "Reinstall ")))
+
+EFFECTS = {}
+for _op in OPS:
+    if _op["cls"] == "restricted_read" and _op["name"] not in SECRET_TOOLS:
+        EFFECTS[_op["name"]] = ("Returns account data that can be sensitive (email addresses, recipients, mail queue contents, "
+                                "IP addresses, DKIM/glue/name server details); passwords, keys and tokens are withheld.")
+EFFECTS.update({
+    "dynu_compute_instance_vncget_id": "Returns the VNC connection details of the instance, including its VNC password (shown only by this tool).",
+    "dynu_compute_instance_post": "Orders and starts a billable VPS instance charged to the account funds; cancelling it is not available through this API.",
+    "dynu_compute_instance_reinstall_post_id": "Wipes the instance disk and installs a fresh operating system; data on the instance is lost and cannot be recovered.",
+    "dynu_compute_instance_snapshot_restore_get_id": "Rolls the instance back to the snapshot; changes made since then are lost.",
+    "dynu_compute_instance_backup_restore_get_id": "Restores the instance from the backup; changes made since then are lost.",
+    "dynu_compute_instance_restart_get_id": "Restarts the running instance; its services are interrupted. Not undoable.",
+    "dynu_compute_instance_snapshot_delete_id": "Deletes all snapshots of the instance; they cannot be recovered.",
+    "dynu_domain_cancel_get_id": "Cancels the domain registration; this cannot be reversed through this API.",
+    "dynu_email_auto_generate_dkimget": "Replaces the DKIM key pair of the email service with a new one; the old key is lost. The private key is withheld from the answer.",
+    "dynu_dns_id_dnssecdisable_get": "Turns DNSSEC off for the domain; it can be enabled again with the enable tool.",
+    "dynu_dns_id_dnssecenable_id": "Turns DNSSEC on for the domain; it can be turned off again with the disable tool.",
+    "dynu_dns_id_delete": "Removes the domain and all its DNS records from the DNS service; records are not recoverable.",
+})
