@@ -42,10 +42,11 @@ async def test_write_not_retried_on_500(calls):
 
 
 @pytest.mark.asyncio
-async def test_write_retried_on_429(calls):
+async def test_write_not_retried_on_429(calls):
     calls.plan["statuses"] = [429, 200]
-    assert await _client().request("POST", "/dns", json_body={"a": 1}) == {"ok": True}
-    assert len(calls) == 2
+    with pytest.raises(DynuError) as e:
+        await _client().request("POST", "/dns", json_body={"a": 1})
+    assert len(calls) == 1 and e.value.retryable is True
 
 
 @pytest.mark.asyncio

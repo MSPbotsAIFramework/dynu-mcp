@@ -1,4 +1,5 @@
 import asyncio
+import json
 from typing import Any
 
 import httpx
@@ -56,11 +57,30 @@ class DynuError(Exception):
         return error_envelope(code, self.message, retryable)
 
 
+class DynuWriteError(DynuError):
+    """A change whose outcome the caller must be told exactly: 429 = not executed, anything unclear = may have executed.
+
+    `_code` makes the generated-tool layer return to_envelope() as is."""
+
+    def __init__(self, status_code: int, message: str, code: str, retryable: bool):
+        super().__init__(status_code, message)
+        self._code = code
+        self.retryable = retryable
+        self.refused = retryable
+
+    def to_envelope(self) -> str:
+        err = {"code": self._code, "message": self.message[:400], "retryable": self.retryable, "http_status": self.status_code}
+        return json.dumps({"error": err}, ensure_ascii=False)
+
+
+UNKNOWN = "The change may have already been made: check the current state before sending it again."
+
+
 class SpecClient:
     """Adapter the spec-generated tools (tools/generated.py) call: ``request(method, path, params=, json_body=, headers=)``.
 
-    Spec paths (``/dns/{id}``) are relative to the same base the DynuClient already holds. Writes
-    (any non-GET, and GET-typed state changes flagged ``side_effect``) retry only on 429.
+    Spec paths (``/dns/{id}``) are relative to the same base the DynuClient already holds. A write
+    (any non-GET, and GET-typed state changes flagged ``side_effect``) is sent once and redirects are not followed.
     """
 
     def __init__(self, client: "DynuClient"):
@@ -78,7 +98,7 @@ class SpecClient:
     ) -> Any:
         return await self._client._request(
             method, path, params=params, json_body=json_body,
-            extra_headers=headers, only_429=(method != "GET" or side_effect),
+            extra_headers=headers, write_once=(method != "GET" or side_effect),
         )
 
 
@@ -124,7 +144,10 @@ class DynuClient:
         *,
         extra_headers: dict[str, str] | None = None,
         only_429: bool = False,
+        write_once: bool = False,
     ) -> Any:
+        if write_once:
+            return await self._write_once(method, path, params, json_body, extra_headers)
         client = _get_http_client()
         url = f"{self._base_url}{path}"
         headers = self._headers()
@@ -160,6 +183,30 @@ class DynuClient:
         if last_exc:
             raise DynuError(0, f"{last_exc}") from last_exc
         raise DynuError(0, "request failed with no response")
+
+    async def _write_once(self, method, path, params, json_body, extra_headers) -> Any:
+        headers = self._headers()
+        for k, v in (extra_headers or {}).items():
+            if k.lower() not in ("api-key", "authorization", "accept", "content-type", "content-length", "host"):
+                headers[k] = v
+        url = f"{self._base_url}{path}"
+        try:
+            resp = await _get_http_client().request(
+                method, url, headers=headers, params=self._clean_params(params), json=json_body, follow_redirects=False
+            )
+        except httpx.RequestError as e:
+            raise DynuWriteError(0, f"No answer from Dynu ({type(e).__name__}). {UNKNOWN}", "upstream_error", False) from e
+        st = resp.status_code
+        if st == 429:
+            raise DynuWriteError(429, "Not executed: Dynu is rate limiting this account. Wait a little and send it again.", "rate_limited", True)
+        if 300 <= st < 400:
+            raise DynuWriteError(st, f"Dynu answered with a redirect (HTTP {st}, not followed), so the result is unclear. {UNKNOWN}", "upstream_error", False)
+        if st >= 500 or st in (408, 425):
+            raise DynuWriteError(st, f"Dynu answered HTTP {st}. {UNKNOWN}", "upstream_error", False)
+        self._raise_for_status(resp)
+        if st != 204 and not resp.content.strip():
+            raise DynuWriteError(st, f"Dynu answered HTTP {st} with no content, so the result is unclear. {UNKNOWN}", "upstream_error", False)
+        return self._parse_body(resp)
 
     def _retry_delay(self, resp: httpx.Response, attempt: int) -> float:
         retry_after = resp.headers.get("Retry-After")

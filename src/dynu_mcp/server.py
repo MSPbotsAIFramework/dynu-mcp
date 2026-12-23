@@ -116,12 +116,12 @@ def create_mcp_server(settings: Settings, check_grant=None) -> FastMCP:
     compute.register(mcp, client_factory)
 
     from .api_client import SpecClient
-    from .tools import generated
+    from .tools import generated, paging
 
     def spec_client_factory() -> SpecClient | None:
         client = client_factory()
         return SpecClient(client) if client is not None else None
 
-    generated.register(mcp, spec_client_factory, check_grant=check_grant)
+    generated.register(mcp, spec_client_factory, check_grant=check_grant, guard=paging.guard, shape=paging.shape)
 
     return mcp

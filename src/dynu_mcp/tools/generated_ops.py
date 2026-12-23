@@ -1760,3 +1760,54 @@ OPS = [{'name': 'dynu_dns_getroot_hostname_get',
               'desc': 'The id of the instance.'}],
   'body': {'kind': 'json', 'req': False, 'desc': 'JSON object with fields: password* (* = required)', 'ct': 'application/json'},
   'oid': 'computeInstanceVNCPostId'}]
+
+
+# --- registration policy (T-725 review); applied on import so a regenerated OPS list keeps it ---
+UNTESTED = True  # no live Dynu account has called any of these yet
+MAX_LIMIT = 50
+# A read that returns the VNC password of an instance.
+_DEMOTE = frozenset(("dynu_compute_instance_vncget_id",))
+# Single records and counters: no list to page.
+_NOT_LISTS = ("/dnssec", "/limit", "/dns/getroot/{hostname}", "/webRedirect/{webRedirectId}")
+
+# Keys never returned, at any depth (matched against the lower-case key, so camelCase is only lower-cased).
+_KEEP = r"(?!.*(cost[ _-]?cent(re|er)|exchange[ _-]?rate|conversion[ _-]?rate|currency[ _-]?rate|tax[ _-]?rates?))"
+DROP_PATTERN = (
+    r"^" + _KEEP + r".*("
+    r"pass(word|wd|phrase|code)|pwd|secret|token|credential|certificate|signature|api[ _-]?key|"
+    r"(private|public|access|ssh|license|licence|encryption|integration|activation|webhook|enc)[ _-]?(key|pass)|bearer|authoriz|"
+    r"recovery[ _-]?codes?|(^|[ _-])t?otp($|[ _-])|(^|[ _-])pin($|[ _-]|code)"
+    r"|cost|pric(e|ing)|margin|profit|revenue|budget|billing|invoice|(hourly|charge|billing|unit|contract|default)[ _-]?rates?"
+    r"|custom[ _-]?(fields?|properties|attributes?)|^custom$"
+    r"|url$|^url|uri$|^uri|link|href|published[ _-]?id|report[ _-]?access"
+    r"|(^|[ _-])notes?($|[ _-])|comments?|remarks?|(output|stdout|stderr)|request[ _-]?body|automation[ _-]?params|uri[ _-]?params|"
+    r"command|cmdline|(^|[ _-])script|connection[ _-]?string|(^|[ _-])trace|(^|[ _-])logs?$"
+    r"|e[ _-]?mail|(^|[ _-])mail($|[ _-])|mailbox|phone|mobile|user[ _-]?name|principal[ _-]?name|(^|[ _-])login($|[ _-])|login[ _-]?(name|id)$"
+    r"|recipient|smtp|reply[ _-]?(to|address)|sender"
+    r")"
+)
+
+
+def _local(py, desc):
+    return {"py": py, "wire": py, "loc": "local", "req": False, "type": "integer", "item": None, "enum": None,
+            "csv": False, "desc": desc, "local": True}
+
+
+for _op in OPS:
+    if _op["name"] in _DEMOTE:
+        _op["cls"] = "restricted_read"
+    if _op["cls"] == "read":
+        if not any(_op["path"].endswith(x) for x in _NOT_LISTS):
+            # no upstream paging: the full list is fetched and sliced here (never sent upstream)
+            _op["params"] = _op["params"] + [
+                _local("limit", f"Items to return from a list (1-{MAX_LIMIT}, default {MAX_LIMIT})"),
+                _local("offset", "Items of a list to skip; a truncated reply names the offset for the next page")]
+    else:
+        what = _op["summary"].rstrip(".") + "."
+        if _op["cls"] != "restricted_read":
+            what += " Changes data in the Dynu account."
+            if _op["method"] == "DELETE":
+                what += " Deletion is permanent and cannot be undone through this API."
+            elif _op["method"] == "GET":
+                what += " (A GET request, but it changes state.)"
+        _op["summary"] = what
