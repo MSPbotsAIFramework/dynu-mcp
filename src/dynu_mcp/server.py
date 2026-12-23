@@ -69,8 +69,12 @@ class GatewayTokenMiddleware:
             _gateway_creds_var.reset(ctx_token)
 
 
-def create_mcp_server(settings: Settings) -> FastMCP:
-    """Build the FastMCP server instance and register all Dynu tools."""
+def create_mcp_server(settings: Settings, check_grant=None) -> FastMCP:
+    """Build the FastMCP server instance and register all Dynu tools.
+
+    check_grant(tool_name) -> bool is the single grant gate for the spec-generated tools
+    (all off by default: without it none of them is registered).
+    """
     # DNS-rebinding protection is a browser-oriented safeguard that rejects
     # non-localhost Host headers with 421. Disable it so the server works
     # correctly behind a reverse proxy or docker network.
@@ -110,5 +114,14 @@ def create_mcp_server(settings: Settings) -> FastMCP:
     monitor.register(mcp, client_factory)
     ping.register(mcp, client_factory)
     compute.register(mcp, client_factory)
+
+    from .api_client import SpecClient
+    from .tools import generated
+
+    def spec_client_factory() -> SpecClient | None:
+        client = client_factory()
+        return SpecClient(client) if client is not None else None
+
+    generated.register(mcp, spec_client_factory, check_grant=check_grant)
 
     return mcp
