@@ -206,7 +206,10 @@ class DynuClient:
         self._raise_for_status(resp)
         if st != 204 and not resp.content.strip():
             raise DynuWriteError(st, f"Dynu answered HTTP {st} with no content, so the result is unclear. {UNKNOWN}", "upstream_error", False)
-        return self._parse_body(resp)
+        body = self._parse_body(resp)
+        if isinstance(body, dict) and set(body) == {"raw_response"}:
+            raise DynuWriteError(st, f"Dynu answered HTTP {st} with something that is not JSON, so the result is unclear. {UNKNOWN}", "upstream_error", False)
+        return body
 
     def _retry_delay(self, resp: httpx.Response, attempt: int) -> float:
         retry_after = resp.headers.get("Retry-After")
