@@ -33,7 +33,7 @@ def register(mcp: FastMCP, client_factory: Callable[[], DynuClient | None]) -> N
         if client is None:
             return NO_TOKEN
         try:
-            result = await client.get("/compute/instances")
+            result = await client.get("/compute/instance")
             return dump_json_capped(result)
         except DynuError as e:
             return e.to_envelope()
