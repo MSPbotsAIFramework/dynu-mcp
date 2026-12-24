@@ -27,7 +27,7 @@ def register(mcp: FastMCP, client_factory: Callable[[], DynuClient | None]) -> N
             return e.to_envelope()
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
-    async def dynu_list_instances_bad() -> str:
+    async def dynu_get_list_instances() -> str:
         """List all compute (VPS) instances on the account."""
         client = client_factory()
         if client is None:
